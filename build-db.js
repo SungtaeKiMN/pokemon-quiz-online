@@ -1,65 +1,133 @@
+// build-db.js
 const fs = require('fs');
-const TYPE_KO = {1:'노말',2:'격투',3:'비행',4:'독',5:'땅',6:'바위',7:'벌레',8:'고스트',9:'강철',10:'불꽃',11:'물',12:'풀',13:'전기',14:'에스퍼',15:'얼음',16:'드래곤',17:'악',18:'페어리'};
+
+const TYPE_KEY = {
+  1: 'normal', 2: 'fighting', 3: 'flying', 4: 'poison', 5: 'ground',
+  6: 'rock', 7: 'bug', 8: 'ghost', 9: 'steel', 10: 'fire',
+  11: 'water', 12: 'grass', 13: 'electric', 14: 'psychic', 15: 'ice',
+  16: 'dragon', 17: 'dark', 18: 'fairy'
+};
+
 const BASE = 'https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv';
+
 function parseCSV(text) {
   return text.trim().split(/\r?\n/).slice(1).map(line => line.split(','));
 }
+
+// 정답 비교용 정규화 (소문자, 공백/기호 제거, 일본어 히라가나->가타카나 변환)
+function normalizeAnswer(str) {
+  return (str || '')
+    .toLowerCase()
+    .replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+    .replace(/[\s\-'.:]/g, '');
+}
+
 async function buildDatabase() {
-  if (fs.existsSync('./pokemon_db.json')) {
+  const forceRebuild = process.argv.includes('--force');
+  if (!forceRebuild && fs.existsSync('./pokemon_db.json')) {
     try {
-      const ex = JSON.parse(fs.readFileSync('./pokemon_db.json','utf-8'));
-      if (Array.isArray(ex) && ex.length > 500) { console.log('✅ 기존 DB 확인 완료:', ex.length); return; }
-    } catch(e) {}
+      const ex = JSON.parse(fs.readFileSync('./pokemon_db.json', 'utf-8'));
+      if (Array.isArray(ex) && ex.length > 500 && ex[0].names?.en && ex[0].names?.ja) {
+        console.log(`✅ 기존 3개 국어 DB 확인 완료 (${ex.length}마리). 빌드를 건너뜁니다.`);
+        return;
+      }
+    } catch (e) {}
   }
-  console.log('공식 GitHub 데이터에서 전 세대 포켓몬 한글 DB 생성 중...');
+
+  console.log('PokeAPI GitHub에서 한/영/일 전 세대 포켓몬 DB 생성 중...');
   const [spTxt, nmTxt, pkTxt, tpTxt] = await Promise.all([
     fetch(BASE + '/pokemon_species.csv').then(r => r.text()),
     fetch(BASE + '/pokemon_species_names.csv').then(r => r.text()),
     fetch(BASE + '/pokemon.csv').then(r => r.text()),
     fetch(BASE + '/pokemon_types.csv').then(r => r.text())
   ]);
+
   const speciesMap = new Map();
   for (const r of parseCSV(spTxt)) {
-    speciesMap.set(Number(r[0]), { gen: Number(r[2]) || 1, is_legendary: r[8] === '1' || r[9] === '1' });
+    speciesMap.set(Number(r[0]), {
+      gen: Number(r[2]) || 1,
+      is_legendary: r[8] === '1' || r[9] === '1'
+    });
   }
-  const koNameMap = new Map();
+
+  // language_id: 3(한국어), 9(영어), 11(일본어), 1(일본어 가나 백업)
+  const nameMap = new Map();
   for (const r of parseCSV(nmTxt)) {
-    if (r[1] === '3') koNameMap.set(Number(r[0]), r[2]);
+    const sid = Number(r[0]);
+    const langId = r[1];
+    const name = r[2];
+    if (!nameMap.has(sid)) nameMap.set(sid, {});
+    const obj = nameMap.get(sid);
+    if (langId === '3') obj.ko = name;
+    else if (langId === '9') obj.en = name;
+    else if (langId === '11') obj.ja = name;
+    else if (langId === '1' && !obj.ja) obj.ja = name;
   }
+
   const typeMap = new Map();
   for (const r of parseCSV(tpTxt)) {
-    const pid = Number(r[0]), tid = Number(r[1]);
-    if (!TYPE_KO[tid]) continue;
+    const pid = Number(r[0]);
+    const tid = Number(r[1]);
+    if (!TYPE_KEY[tid]) continue;
     if (!typeMap.has(pid)) typeMap.set(pid, []);
-    typeMap.get(pid).push(TYPE_KO[tid]);
+    typeMap.get(pid).push(TYPE_KEY[tid]);
   }
+
   const finalDB = [];
   for (const r of parseCSV(pkTxt)) {
-    const id = Number(r[0]), identifier = r[1], specId = Number(r[2]), isDef = r[7] === '1';
-    const sp = speciesMap.get(specId), baseKo = koNameMap.get(specId), types = typeMap.get(id);
-    if (!sp || !baseKo || !types || !types.length) continue;
+    const id = Number(r[0]);
+    const identifier = r[1];
+    const specId = Number(r[2]);
+    const isDef = r[7] === '1';
+
+    const sp = speciesMap.get(specId);
+    const baseNames = nameMap.get(specId);
+    const types = typeMap.get(id);
+    if (!sp || !baseNames?.ko || !baseNames?.en || !baseNames?.ja || !types?.length) continue;
+
     const isMega = /-mega|-primal/.test(identifier);
     const isRegional = /-alola|-galar|-hisui|-paldea/.test(identifier);
     if (!isDef && !isMega && !isRegional) continue;
-    let displayName = baseKo;
+
+    let ko = baseNames.ko, en = baseNames.en, ja = baseNames.ja;
     if (isMega) {
-      const suffix = identifier.endsWith('-x') ? 'X' : identifier.endsWith('-y') ? 'Y' : '';
-      displayName = (identifier.includes('-primal') ? '원시' : '메가') + baseKo + suffix;
+      const suf = identifier.endsWith('-x') ? 'X' : identifier.endsWith('-y') ? 'Y' : '';
+      const isPrimal = identifier.includes('-primal');
+      ko = (isPrimal ? '원시' : '메가') + ko + suf;
+      en = (isPrimal ? 'Primal ' : 'Mega ') + en + (suf ? ' ' + suf : '');
+      ja = (isPrimal ? 'ゲンシ' : 'メガ') + ja + suf;
     } else if (isRegional) {
-      const pfx = identifier.includes('-alola') ? '알로라 ' : identifier.includes('-galar') ? '가라르 ' : identifier.includes('-hisui') ? '히스이 ' : '팔데아 ';
-      displayName = pfx + baseKo;
+      const isAlola = identifier.includes('-alola');
+      const isGalar = identifier.includes('-galar');
+      const isHisui = identifier.includes('-hisui');
+      ko = (isAlola ? '알로라 ' : isGalar ? '가라르 ' : isHisui ? '히스이 ' : '팔데아 ') + ko;
+      en = (isAlola ? 'Alolan ' : isGalar ? 'Galarian ' : isHisui ? 'Hisuian ' : 'Paldean ') + en;
+      ja = (isAlola ? 'アローラ' : isGalar ? 'ガラル' : isHisui ? 'ヒスイ' : 'パルデア') + ja;
     }
-    const cleanAns = displayName.replace(/\s+/g, ''), cleanBase = baseKo.replace(/\s+/g, '');
+
+    const accepted = Array.from(new Set([
+      normalizeAnswer(ko), normalizeAnswer(baseNames.ko),
+      normalizeAnswer(en), normalizeAnswer(baseNames.en),
+      normalizeAnswer(ja), normalizeAnswer(baseNames.ja)
+    ]));
+
     finalDB.push({
-      id, dex: specId, name_ko: displayName,
-      accepted_answers: Array.from(new Set([cleanAns, cleanBase])),
-      types, is_single: types.length === 1,
-      gen: sp.gen, is_mega: isMega, is_regional: isRegional,
-      is_legendary: sp.is_legendary, name_len: cleanBase.length,
-      img: 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/' + id + '.png'
+      id,
+      dex: specId,
+      names: { ko, en, ja },
+      accepted_answers: accepted,
+      types,
+      is_single: types.length === 1,
+      gen: sp.gen,
+      is_mega: isMega,
+      is_regional: isRegional,
+      is_legendary: sp.is_legendary,
+      img: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`
     });
   }
+
   fs.writeFileSync('./pokemon_db.json', JSON.stringify(finalDB, null, 2), 'utf-8');
-  console.log('🎉 완료! 총 ' + finalDB.length + '마리의 포켓몬 데이터가 pokemon_db.json에 저장되었습니다!');
+  console.log(`🎉 완료! 총 ${finalDB.length}마리의 한/영/일 포켓몬 데이터가 저장되었습니다!`);
 }
+
 buildDatabase();

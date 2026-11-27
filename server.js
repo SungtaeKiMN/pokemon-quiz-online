@@ -10,29 +10,32 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 app.use(express.static(path.join(__dirname, 'public')));
-
-app.get('/ping', (req, res) => {
-  res.status(200).send('pong');
-});
+app.get('/ping', (req, res) => res.status(200).send('pong'));
 
 const POKEMON_DB = JSON.parse(fs.readFileSync('./pokemon_db.json', 'utf-8'));
-const ALL_TYPES = ['노말','불꽃','물','풀','전기','얼음','격투','독','땅','비행','에스퍼','벌레','바위','고스트','드래곤','악','강철','페어리'];
+const ALL_TYPES = [
+  'normal','fire','water','grass','electric','ice',
+  'fighting','poison','ground','flying','psychic','bug',
+  'rock','ghost','dragon','dark','steel','fairy'
+];
 const MAX_PLAYERS = 10;
-
-// 방 상태 관리 메모리
 const rooms = new Map();
 
-// 스페셜 조건 후보군 생성 함수
 const SPECIAL_CANDIDATES = [
-  { id: 'mega', label: '🔥 메가진화 / 원시회귀 가능 포켓몬만!', check: p => p.is_mega },
-  { id: 'regional', label: '🌴 리전폼(알로라·가라르·히스이·팔데아) 포켓몬만!', check: p => p.is_regional },
-  { id: 'legendary', label: '⚡ 전설 / 환상의 포켓몬만!', check: p => p.is_legendary },
-  { id: 'len2', label: '🔤 기본 한글 이름이 2글자인 포켓몬만!', check: p => p.name_len === 2 },
-  { id: 'len3', label: '🔤 기본 한글 이름이 3글자인 포켓몬만!', check: p => p.name_len === 3 },
-  { id: 'gen1_3', label: '📼 1~3세대(관동·성도·호연) 포켓몬만!', check: p => p.gen >= 1 && p.gen <= 3 },
-  { id: 'gen4_6', label: '💿 4~6세대(신오·하나·칼로스) 포켓몬만!', check: p => p.gen >= 4 && p.gen <= 6 },
-  { id: 'gen7_9', label: '🚀 7~9세대(알로라·가라르·팔데아) 포켓몬만!', check: p => p.gen >= 7 && p.gen <= 9 }
+  { id: 'mega', check: p => p.is_mega },
+  { id: 'regional', check: p => p.is_regional },
+  { id: 'legendary', check: p => p.is_legendary },
+  { id: 'gen1_3', check: p => p.gen >= 1 && p.gen <= 3 },
+  { id: 'gen4_6', check: p => p.gen >= 4 && p.gen <= 6 },
+  { id: 'gen7_9', check: p => p.gen >= 7 && p.gen <= 9 }
 ];
+
+function normalizeInput(str) {
+  return (str || '')
+    .toLowerCase()
+    .replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+    .replace(/[\s\-'.:]/g, '');
+}
 
 function filterByTypes(typeA, typeB) {
   const isSingle = typeA === typeB;
@@ -70,7 +73,7 @@ function broadcastRoomState(roomCode) {
     players: room.players,
     pickers: room.pickers,
     selectedTypes: room.selectedTypes,
-    specialCondition: room.specialCondition ? room.specialCondition.label : null
+    specialId: room.specialCondition ? room.specialCondition.id : null
   });
 }
 
@@ -93,20 +96,18 @@ function startNextRound(roomCode) {
   room.specialCondition = null;
   room.validPool = [];
 
-  // 참가자 중 랜덤 2명 추첨 (1명뿐이면 혼자 2개 선택)
   const shuffled = [...room.players].sort(() => Math.random() - 0.5);
-  if (shuffled.length >= 2) {
-    room.pickers = [shuffled[0].id, shuffled[1].id];
-  } else {
-    room.pickers = [shuffled[0].id, shuffled[0].id];
-  }
+  room.pickers = shuffled.length >= 2 ? [shuffled[0].id, shuffled[1].id] : [shuffled[0].id, shuffled[0].id];
 
   broadcastRoomState(roomCode);
-  io.to(roomCode).emit('system_msg', `📢 [라운드 ${room.currentRound}/${room.maxRounds}] 타입 지목자 2명이 선정되었습니다! (15초 내 선택)`);
+  io.to(roomCode).emit('system_event', {
+    type: 'picking_start',
+    round: room.currentRound,
+    maxRounds: room.maxRounds
+  });
 
-  // 15초 내 안 고르면 자동 랜덤 선택
   room.timer = setTimeout(() => {
-    room.pickers.forEach((pickerId, idx) => {
+    room.pickers.forEach((_, idx) => {
       const slot = idx === 0 ? 'A' : 'B';
       if (!room.selectedTypes[slot]) {
         room.selectedTypes[slot] = ALL_TYPES[Math.floor(Math.random() * ALL_TYPES.length)];
@@ -125,20 +126,18 @@ function evaluateTypesAndStartQuiz(roomCode) {
   const typeB = room.selectedTypes.B;
   const basePool = filterByTypes(typeA, typeB);
 
-  // 해당 타입 조합의 포켓몬이 0마리인 경우 다시 지목
   if (basePool.length === 0) {
-    io.to(roomCode).emit('system_msg', `⚠️ [${typeA} + ${typeB}] 조합을 가진 포켓몬이 존재하지 않습니다! 지목자를 다시 추첨합니다.`);
-    room.currentRound -= 1; // 라운드 유지하고 재추첨
+    io.to(roomCode).emit('system_event', { type: 'invalid_combo', typeA, typeB });
+    room.currentRound -= 1;
     setTimeout(() => startNextRound(roomCode), 2000);
     return;
   }
 
-  // 20% 확률로 스페셜 조건 발동 (단, 정답이 최소 1마리 이상 존재하는 조건 중에서만 선택)
   let chosenSpecial = null;
   if (Math.random() < 0.20) {
-    const possibleSpecials = SPECIAL_CANDIDATES.filter(cond => basePool.some(cond.check));
-    if (possibleSpecials.length > 0) {
-      chosenSpecial = possibleSpecials[Math.floor(Math.random() * possibleSpecials.length)];
+    const possible = SPECIAL_CANDIDATES.filter(cond => basePool.some(cond.check));
+    if (possible.length > 0) {
+      chosenSpecial = possible[Math.floor(Math.random() * possible.length)];
     }
   }
 
@@ -152,16 +151,15 @@ function evaluateTypesAndStartQuiz(roomCode) {
     typeA,
     typeB,
     isSingle: typeA === typeB,
-    specialLabel: chosenSpecial ? chosenSpecial.label : null,
+    specialId: chosenSpecial ? chosenSpecial.id : null,
     totalCount: room.validPool.length
   });
 
-  // 25초 제한시간 타이머 (12초 경과 시 초성/이미지 힌트 전송)
   room.hintTimer = setTimeout(() => {
     if (room.state !== 'BATTLING') return;
     const sample = room.validPool[Math.floor(Math.random() * room.validPool.length)];
     io.to(roomCode).emit('quiz_hint', {
-      lengthHint: `글자 수 힌트: ${sample.name_ko.length}글자 (예시 개체 중 하나)`,
+      names: sample.names,
       silhouetteImg: sample.img
     });
   }, 12000);
@@ -180,16 +178,13 @@ function endRound(roomCode, winnerPlayer, matchedPokemon) {
 
   room.state = 'ROUND_END';
   const points = room.specialCondition ? 2 : 1;
-
-  if (winnerPlayer) {
-    winnerPlayer.score += points;
-  }
+  if (winnerPlayer) winnerPlayer.score += points;
 
   io.to(roomCode).emit('round_result', {
     winnerName: winnerPlayer ? winnerPlayer.nickname : null,
     pointsEarned: winnerPlayer ? points : 0,
-    matchedPokemon,
-    allAnswers: room.validPool.slice(0, 24).map(p => ({ name: p.name_ko, img: p.img })),
+    matchedPokemon: matchedPokemon ? { id: matchedPokemon.id, names: matchedPokemon.names, img: matchedPokemon.img } : null,
+    allAnswers: room.validPool.slice(0, 24).map(p => ({ id: p.id, names: p.names, img: p.img })),
     totalAnswerCount: room.validPool.length
   });
 
@@ -198,13 +193,13 @@ function endRound(roomCode, winnerPlayer, matchedPokemon) {
 }
 
 io.on('connection', (socket) => {
-  socket.nickname = '트레이너';
+  socket.nickname = 'Trainer';
   socket.currentRoom = null;
 
   socket.emit('room_list', getPublicRoomList());
 
   socket.on('set_nickname', (name) => {
-    socket.nickname = (name || '트레이너').trim().slice(0, 12);
+    socket.nickname = (name || 'Trainer').trim().slice(0, 12);
     socket.emit('nickname_ok', socket.nickname);
   });
 
@@ -212,13 +207,13 @@ io.on('connection', (socket) => {
     const code = Math.random().toString(36).substring(2, 6).toUpperCase();
     const rounds = Math.min(Math.max(parseInt(maxRounds) || 10, 3), 50);
 
-    const newRoom = {
+    rooms.set(code, {
       code,
-      title: (title || `${socket.nickname}의 포켓몬방`).slice(0, 20),
+      title: (title || `${socket.nickname}'s Room`).slice(0, 20),
       hostId: socket.id,
       maxRounds: rounds,
       currentRound: 0,
-      state: 'WAITING', // WAITING, PICKING, BATTLING, ROUND_END, FINISHED
+      state: 'WAITING',
       players: [{ id: socket.id, nickname: socket.nickname, score: 0 }],
       pickers: [],
       selectedTypes: {},
@@ -226,12 +221,10 @@ io.on('connection', (socket) => {
       validPool: [],
       timer: null,
       hintTimer: null
-    };
+    });
 
-    rooms.set(code, newRoom);
     socket.join(code);
     socket.currentRoom = code;
-
     broadcastRoomState(code);
     io.emit('room_list', getPublicRoomList());
   });
@@ -240,16 +233,21 @@ io.on('connection', (socket) => {
     const cleanCode = (code || '').toUpperCase().trim();
     const room = rooms.get(cleanCode);
 
-    if (!room) return socket.emit('error_msg', '존재하지 않는 방 코드입니다.');
-    if (room.players.length >= MAX_PLAYERS) return socket.emit('error_msg', '방 인원이 가득 찼습니다 (최대 10명).');
-    if (room.state !== 'WAITING' && room.state !== 'FINISHED') return socket.emit('error_msg', '이미 게임이 진행 중인 방입니다.');
+    if (!room) return socket.emit('error_code', 'room_not_found');
+    if (room.players.length >= MAX_PLAYERS) return socket.emit('error_code', 'room_full');
+    if (room.state !== 'WAITING' && room.state !== 'FINISHED') return socket.emit('error_code', 'room_playing');
 
     room.players.push({ id: socket.id, nickname: socket.nickname, score: 0 });
     socket.join(cleanCode);
     socket.currentRoom = cleanCode;
 
     broadcastRoomState(cleanCode);
-    io.to(cleanCode).emit('system_msg', `👋 ${socket.nickname}님이 입장했습니다. (${room.players.length}/${MAX_PLAYERS})`);
+    io.to(cleanCode).emit('system_event', {
+      type: 'player_joined',
+      nickname: socket.nickname,
+      count: room.players.length,
+      max: MAX_PLAYERS
+    });
     io.emit('room_list', getPublicRoomList());
   });
 
@@ -278,7 +276,6 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 실시간 채팅 및 정답 입력 처리
   socket.on('chat_or_answer', (rawText) => {
     const room = rooms.get(socket.currentRoom);
     if (!room) return;
@@ -288,16 +285,12 @@ io.on('connection', (socket) => {
     const player = room.players.find(p => p.id === socket.id);
     if (!player) return;
 
-    // 1. 먼저 일반 채팅 브로드캐스트
     io.to(room.code).emit('chat_msg', { nickname: player.nickname, text });
 
-    // 2. 배틀 페이즈일 경우 정답 여부 판정
     if (room.state === 'BATTLING') {
-      const normalizedInput = text.replace(/\s+/g, '');
-      const matched = room.validPool.find(p => p.accepted_answers.includes(normalizedInput));
-      if (matched) {
-        endRound(room.code, player, matched);
-      }
+      const normalized = normalizeInput(text);
+      const matched = room.validPool.find(p => p.accepted_answers.includes(normalized));
+      if (matched) endRound(room.code, player, matched);
     }
   });
 
@@ -315,7 +308,7 @@ io.on('connection', (socket) => {
     } else {
       if (room.hostId === socket.id) {
         room.hostId = room.players[0].id;
-        io.to(code).emit('system_msg', `👑 방장이 ${room.players[0].nickname}님으로 변경되었습니다.`);
+        io.to(code).emit('system_event', { type: 'host_changed', nickname: room.players[0].nickname });
       }
       broadcastRoomState(code);
     }

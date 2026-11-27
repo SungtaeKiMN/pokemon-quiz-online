@@ -4,244 +4,453 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>포켓몬 타입 스피드 퀴즈 온라인</title>
+  <title>Pokémon Type Speed Quiz Online</title>
   <script src="/socket.io/socket.io.js"></script>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-900 text-white min-h-screen flex flex-col items-center p-4">
 
-  <!-- 상단 사운드 컨트롤 바 -->
-  <div class="w-full max-w-6xl flex justify-between items-center bg-slate-800/90 border border-slate-700 px-4 py-2.5 rounded-xl mb-2 shadow">
+  <!-- 상단 사운드 & 언어 컨트롤 바 -->
+  <div class="w-full max-w-6xl flex flex-wrap justify-between items-center gap-2 bg-slate-800/90 border border-slate-700 px-4 py-2.5 rounded-xl mb-2 shadow">
     <div class="flex items-center gap-2">
-      <span class="text-yellow-400 font-extrabold text-sm sm:text-base">⚡ 포켓몬 퀴즈 아레나</span>
+      <span id="ui-brand" class="text-yellow-400 font-extrabold text-sm sm:text-base">⚡ 포켓몬 퀴즈 아레나</span>
     </div>
-    <div class="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
+    <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+      <select id="top-lang-select" onchange="setLanguage(this.value)"
+        class="bg-slate-900 border border-slate-600 rounded-lg px-2 py-1.5 font-bold text-white cursor-pointer">
+        <option value="ko">🇰🇷 한국어</option>
+        <option value="en">🇺🇸 English</option>
+        <option value="ja">🇯🇵 日本語</option>
+      </select>
       <button id="btn-bgm" onclick="toggleBGM()" class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg font-bold transition">
         🎵 BGM: OFF
       </button>
       <button id="btn-sfx" onclick="toggleSFX()" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-lg font-bold transition">
-        🔊 효과음/울음소리: ON
+        🔊 SFX: ON
       </button>
       <input id="vol-slider" type="range" min="0" max="1" step="0.05" value="0.5" onchange="changeVolume(this.value)"
-        class="w-16 sm:w-24 accent-yellow-400 cursor-pointer" title="볼륨 조절" />
+        class="w-16 sm:w-20 accent-yellow-400 cursor-pointer" />
     </div>
   </div>
 
-  <!-- 1. 닉네임 설정 화면 -->
-  <div id="screen-nickname" class="w-full max-w-md bg-slate-800 rounded-2xl p-6 mt-14 shadow-xl border border-slate-700">
-    <h1 class="text-2xl font-bold text-center text-yellow-400 mb-2">⚡ 포켓몬 타입 퀴즈 온라인</h1>
-    <p class="text-slate-400 text-sm text-center mb-6">전 세대 포켓몬 실시간 멀티플레이 스피드 대결</p>
-    <input id="input-nickname" type="text" maxlength="12" placeholder="사용할 닉네임 입력 (최대 12자)"
+  <!-- 1. 언어 & 닉네임 설정 화면 -->
+  <div id="screen-nickname" class="w-full max-w-md bg-slate-800 rounded-2xl p-6 mt-12 shadow-xl border border-slate-700">
+    <h1 id="ui-title" class="text-2xl font-bold text-center text-yellow-400 mb-1">⚡ 포켓몬 타입 퀴즈 온라인</h1>
+    <p id="ui-subtitle" class="text-slate-400 text-sm text-center mb-5">전 세대 포켓몬 실시간 멀티플레이 스피드 대결</p>
+
+    <!-- 시작 언어 선택 버튼 -->
+    <div class="grid grid-cols-3 gap-2 mb-5">
+      <button id="lang-btn-ko" onclick="setLanguage('ko')" class="py-2.5 rounded-xl font-bold text-sm border-2 transition">🇰🇷 한국어</button>
+      <button id="lang-btn-en" onclick="setLanguage('en')" class="py-2.5 rounded-xl font-bold text-sm border-2 transition">🇺🇸 English</button>
+      <button id="lang-btn-ja" onclick="setLanguage('ja')" class="py-2.5 rounded-xl font-bold text-sm border-2 transition">🇯🇵 日本語</button>
+    </div>
+
+    <input id="input-nickname" type="text" maxlength="12"
       onkeydown="if(event.key==='Enter') submitNickname()"
       class="w-full p-3 rounded-lg bg-slate-900 border border-slate-600 mb-4 focus:outline-none focus:border-yellow-400" />
-    <button onclick="submitNickname()" class="w-full bg-yellow-500 hover:bg-yellow-400 text-slate-900 font-bold py-3 rounded-lg">
+    <button id="ui-btn-enter" onclick="submitNickname()" class="w-full bg-yellow-500 hover:bg-yellow-400 text-slate-900 font-bold py-3 rounded-lg">
       입장하기 (사운드 활성화)
     </button>
   </div>
 
-  <!-- 2. 로비 화면 (방 만들기 / 방 참가) -->
+  <!-- 2. 로비 화면 -->
   <div id="screen-lobby" class="hidden w-full max-w-4xl mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-    <!-- 방 생성 & 코드 입장 -->
     <div class="bg-slate-800 p-6 rounded-2xl border border-slate-700">
-      <h2 class="text-xl font-bold text-yellow-400 mb-4">🏠 게임방 만들기</h2>
-      <label class="block text-sm text-slate-300 mb-1">방 제목</label>
-      <input id="room-title" type="text" placeholder="누구나 환영! 포켓몬 고수만"
-        class="w-full p-2.5 rounded bg-slate-900 border border-slate-600 mb-4" />
+      <h2 id="ui-create-title" class="text-xl font-bold text-yellow-400 mb-4">🏠 게임방 만들기</h2>
+      <label id="ui-label-roomname" class="block text-sm text-slate-300 mb-1">방 제목</label>
+      <input id="room-title" type="text" class="w-full p-2.5 rounded bg-slate-900 border border-slate-600 mb-4" />
 
-      <label class="block text-sm text-slate-300 mb-1">진행 라운드 수 (스페셜 조건 20% 확률 자동 등장)</label>
+      <label id="ui-label-rounds" class="block text-sm text-slate-300 mb-1">진행 라운드 수 (스페셜 조건 20% 확률)</label>
       <select id="room-rounds" class="w-full p-2.5 rounded bg-slate-900 border border-slate-600 mb-6">
-        <option value="5">5 라운드 (빠른 게임)</option>
-        <option value="10" selected>10 라운드 (표준)</option>
-        <option value="15">15 라운드</option>
-        <option value="20">20 라운드 (장기전)</option>
-        <option value="30">30 라운드</option>
+        <option value="5">5</option>
+        <option value="10" selected>10</option>
+        <option value="15">15</option>
+        <option value="20">20</option>
+        <option value="30">30</option>
       </select>
 
-      <button onclick="createRoom()" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-bold py-3 rounded-lg mb-6">
+      <button id="ui-btn-create" onclick="createRoom()" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-bold py-3 rounded-lg mb-6">
         방 생성하기 (최대 10인)
       </button>
 
       <hr class="border-slate-700 my-4" />
-      <h3 class="text-sm font-bold text-slate-300 mb-2">🔑 방 코드로 바로 입장</h3>
+      <h3 id="ui-join-code-title" class="text-sm font-bold text-slate-300 mb-2">🔑 방 코드로 바로 입장</h3>
       <div class="flex gap-2">
-        <input id="join-code" type="text" placeholder="4자리 코드 (예: AB12)" class="flex-1 p-2.5 rounded bg-slate-900 border border-slate-600 uppercase" />
-        <button onclick="joinByCode()" class="bg-blue-500 hover:bg-blue-400 px-5 rounded font-bold">입장</button>
+        <input id="join-code" type="text" class="flex-1 p-2.5 rounded bg-slate-900 border border-slate-600 uppercase" />
+        <button id="ui-btn-join" onclick="joinByCode()" class="bg-blue-500 hover:bg-blue-400 px-5 rounded font-bold">입장</button>
       </div>
     </div>
 
-    <!-- 실시간 방 목록 -->
     <div class="bg-slate-800 p-6 rounded-2xl border border-slate-700 flex flex-col">
-      <h2 class="text-xl font-bold text-blue-400 mb-4">🌐 현재 열린 방 목록</h2>
+      <h2 id="ui-roomlist-title" class="text-xl font-bold text-blue-400 mb-4">🌐 현재 열린 방 목록</h2>
       <div id="room-list-container" class="flex-1 space-y-2 overflow-y-auto max-h-80"></div>
     </div>
   </div>
 
   <!-- 3. 게임방 화면 -->
   <div id="screen-game" class="hidden w-full max-w-6xl mt-2 grid grid-cols-1 lg:grid-cols-4 gap-4">
-    <!-- 좌측: 참가자 목록 (최대 10명) -->
     <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
       <div class="flex justify-between items-center mb-3">
         <span id="badge-room-code" class="bg-slate-700 px-3 py-1 rounded text-sm font-mono text-yellow-400">CODE: ----</span>
-        <span id="badge-round" class="text-sm text-slate-300 font-bold">대기 중</span>
+        <span id="badge-round" class="text-sm text-slate-300 font-bold"></span>
       </div>
-      <h3 class="font-bold text-slate-300 mb-2">참가 트레이너 (<span id="player-count">0</span>/10)</h3>
+      <h3 class="font-bold text-slate-300 mb-2"><span id="ui-trainers">참가 트레이너</span> (<span id="player-count">0</span>/10)</h3>
       <div id="player-list" class="space-y-2 mb-4"></div>
       <button id="btn-start-game" onclick="startGame()" class="hidden w-full bg-yellow-500 hover:bg-yellow-400 text-slate-900 font-bold py-3 rounded-xl">
         🚀 게임 시작하기
       </button>
     </div>
 
-    <!-- 중앙: 타입 지목 & 문제 전광판 -->
     <div class="lg:col-span-2 bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-col justify-between min-h-[460px]">
-      <div id="arena-status" class="text-center py-6">
-        <p class="text-lg text-slate-300">방장이 게임을 시작하기를 기다리는 중...</p>
-      </div>
+      <div id="arena-status" class="text-center py-6"></div>
 
-      <!-- 타입 선택 그리드 (지목자에게만 활성화) -->
       <div id="type-picker-box" class="hidden">
         <p id="picker-guide" class="text-center text-yellow-400 font-bold mb-3"></p>
-        <div id="type-buttons" class="grid grid-cols-6 gap-2"></div>
+        <div id="type-buttons" class="grid grid-cols-3 sm:grid-cols-6 gap-2"></div>
       </div>
 
-      <!-- 정답 결과 도감 모달 영역 -->
       <div id="round-result-box" class="hidden bg-slate-900/90 p-4 rounded-xl border border-slate-700 mt-4">
         <div id="winner-showcase" class="hidden flex flex-col items-center mb-3 p-3 bg-slate-800 rounded-xl border border-emerald-500/40"></div>
         <h4 id="result-headline" class="font-bold text-center text-emerald-400 mb-2"></h4>
-        <p class="text-center text-[11px] text-slate-400 mb-2">💡 아래 포켓몬 카드를 클릭하면 울음소리를 들을 수 있습니다!</p>
+        <p id="ui-cry-tip" class="text-center text-[11px] text-slate-400 mb-2"></p>
         <div id="result-pokemon-grid" class="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-48 overflow-y-auto"></div>
       </div>
     </div>
 
-    <!-- 우측: 실시간 채팅 겸 정답 입력창 -->
     <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 flex flex-col h-[500px]">
-      <h3 class="font-bold text-slate-300 mb-2">💬 실시간 채팅 & 정답 입력</h3>
+      <h3 id="ui-chat-title" class="font-bold text-slate-300 mb-2">💬 실시간 채팅 & 정답 입력</h3>
       <div id="chat-log" class="flex-1 bg-slate-900 rounded-xl p-3 overflow-y-auto space-y-1.5 text-sm mb-3"></div>
       <form onsubmit="sendChatOrAnswer(event)" class="flex gap-2">
-        <input id="chat-input" type="text" placeholder="채팅 또는 포켓몬 이름 입력..." autocomplete="off"
+        <input id="chat-input" type="text" autocomplete="off"
           class="flex-1 p-2.5 rounded-lg bg-slate-900 border border-slate-600 focus:outline-none focus:border-yellow-400" />
-        <button type="submit" class="bg-yellow-500 text-slate-900 font-bold px-4 rounded-lg">전송</button>
+        <button id="ui-btn-send" type="submit" class="bg-yellow-500 text-slate-900 font-bold px-4 rounded-lg">전송</button>
       </form>
     </div>
   </div>
 
   <script>
     const socket = io();
-    const TYPES = ['노말','불꽃','물','풀','전기','얼음','격투','독','땅','비행','에스퍼','벌레','바위','고스트','드래곤','악','강철','페어리'];
+    const TYPE_KEYS = [
+      'normal','fire','water','grass','electric','ice',
+      'fighting','poison','ground','flying','psychic','bug',
+      'rock','ghost','dragon','dark','steel','fairy'
+    ];
+
+    // ==========================================
+    // 🌐 다국어 사전 (한국어 / English / 日本語)
+    // ==========================================
+    const I18N = {
+      ko: {
+        brand: '⚡ 포켓몬 퀴즈 아레나',
+        title: '⚡ 포켓몬 타입 퀴즈 온라인',
+        subtitle: '전 세대 포켓몬 실시간 멀티플레이 스피드 대결',
+        nickPlaceholder: '사용할 닉네임 입력 (최대 12자)',
+        nickAlert: '닉네임을 입력해 주세요!',
+        btnEnter: '입장하기 (사운드 활성화)',
+        createTitle: '🏠 게임방 만들기',
+        labelRoomName: '방 제목',
+        roomPlaceholder: '누구나 환영! 포켓몬 고수만',
+        labelRounds: '진행 라운드 수 (스페셜 조건 20% 확률 자동 등장)',
+        roundSuffix: '라운드',
+        btnCreate: '방 생성하기 (최대 10인)',
+        joinCodeTitle: '🔑 방 코드로 바로 입장',
+        codePlaceholder: '4자리 코드 (예: AB12)',
+        btnJoin: '입장',
+        roomListTitle: '🌐 현재 열린 방 목록',
+        noRooms: '현재 생성된 방이 없습니다.',
+        trainers: '참가 트레이너',
+        pickerBadge: '지목자',
+        pts: '점',
+        btnStart: '🚀 게임 시작하기',
+        waitingHost: '방장이 게임을 시작하기를 기다리는 중...',
+        pickingTitle: '🎲 랜덤 지목자 2명이 타입을 고르는 중!',
+        pickingStatus: (a, b) => `선택 현황: 첫 번째 [${a ? '선택 완료' : '고르는 중...'}] / 두 번째 [${b ? '선택 완료' : '고르는 중...'}]`,
+        pickerGuide: (slot) => `당신은 [${slot === 'A' ? '첫 번째' : '두 번째'} 지목자]입니다! 타입 하나를 선택하세요.`,
+        totalCount: (n) => `해당하는 포켓몬 총 ${n}마리 존재!`,
+        singleType: (t) => `[ ${t} ] 단일 타입`,
+        dualType: (a, b) => `[ ${a} + ${b} ] 복합 타입`,
+        specialBanner: (label) => `🚨 돌발 스페셜 라운드 (2점!): ${label}`,
+        normalBanner: '일반 라운드 (추가 조건 없음, 1점)',
+        answerPrompt: '우측 채팅창에 정답 포켓몬 이름을 가장 먼저 입력하세요! (한/영/일 모두 인정)',
+        lengthHint: (len) => `💡 글자 수 힌트: ${len}글자 (예시 개체 중 하나)`,
+        correctPokemon: '정답 포켓몬',
+        replayCry: '🔊 울음소리 다시 듣기',
+        winnerHeadline: (name, pts) => `🎉 ${name}님이 정답을 맞혔습니다! (+${pts}점)`,
+        timeoutHeadline: '⏰ 시간 초과! 아무도 맞히지 못했습니다.',
+        cryTip: '💡 아래 포켓몬 카드를 클릭하면 울음소리를 들을 수 있습니다!',
+        gameOver: (name) => `🏆 게임 종료! 최종 우승: ${name || '-'}`,
+        restartGuide: '방장이 [게임 시작하기]를 누르면 새 게임을 시작합니다.',
+        chatTitle: '💬 실시간 채팅 & 정답 입력',
+        chatPlaceholder: '채팅 또는 포켓몬 이름 입력...',
+        btnSend: '전송',
+        errors: {
+          room_not_found: '존재하지 않는 방 코드입니다.',
+          room_full: '방 인원이 가득 찼습니다 (최대 10명).',
+          room_playing: '이미 게임이 진행 중인 방입니다.'
+        },
+        sys: {
+          picking_start: e => `📢 [라운드 ${e.round}/${e.maxRounds}] 타입 지목자 2명이 선정되었습니다! (15초 내 선택)`,
+          invalid_combo: (e, t) => `⚠️ [${t(e.typeA)} + ${t(e.typeB)}] 조합의 포켓몬이 없습니다! 다시 추첨합니다.`,
+          player_joined: e => `👋 ${e.nickname}님이 입장했습니다. (${e.count}/${e.max})`,
+          host_changed: e => `👑 방장이 ${e.nickname}님으로 변경되었습니다.`
+        },
+        specials: {
+          mega: '🔥 메가진화 / 원시회귀 가능 포켓몬만!',
+          regional: '🌴 리전폼(알로라·가라르·히스이·팔데아) 포켓몬만!',
+          legendary: '⚡ 전설 / 환상의 포켓몬만!',
+          gen1_3: '📼 1~3세대(관동·성도·호연) 포켓몬만!',
+          gen4_6: '💿 4~6세대(신오·하나·칼로스) 포켓몬만!',
+          gen7_9: '🚀 7~9세대(알로라·가라르·팔데아) 포켓몬만!'
+        },
+        types: {
+          normal:'노말', fire:'불꽃', water:'물', grass:'풀', electric:'전기', ice:'얼음',
+          fighting:'격투', poison:'독', ground:'땅', flying:'비행', psychic:'에스퍼', bug:'벌레',
+          rock:'바위', ghost:'고스트', dragon:'드래곤', dark:'악', steel:'강철', fairy:'페어리'
+        }
+      },
+      en: {
+        brand: '⚡ Pokémon Quiz Arena',
+        title: '⚡ Pokémon Type Speed Quiz',
+        subtitle: 'All-Gen Real-Time Multiplayer Speed Battle',
+        nickPlaceholder: 'Enter your nickname (max 12 chars)',
+        nickAlert: 'Please enter a nickname!',
+        btnEnter: 'Enter (Enable Sound)',
+        createTitle: '🏠 Create a Room',
+        labelRoomName: 'Room Title',
+        roomPlaceholder: 'Everyone welcome! Pokémon Masters',
+        labelRounds: 'Number of Rounds (20% chance for Special Rule)',
+        roundSuffix: 'Rounds',
+        btnCreate: 'Create Room (Max 10 Players)',
+        joinCodeTitle: '🔑 Join by Room Code',
+        codePlaceholder: '4-letter code (e.g. AB12)',
+        btnJoin: 'Join',
+        roomListTitle: '🌐 Active Rooms',
+        noRooms: 'No active rooms right now.',
+        trainers: 'Trainers',
+        pickerBadge: 'Picker',
+        pts: 'pts',
+        btnStart: '🚀 Start Game',
+        waitingHost: 'Waiting for the host to start the game...',
+        pickingTitle: '🎲 2 Random Pickers are choosing types!',
+        pickingStatus: (a, b) => `Status: 1st [${a ? 'Ready' : 'Picking...'}] / 2nd [${b ? 'Ready' : 'Picking...'}]`,
+        pickerGuide: (slot) => `You are [${slot === 'A' ? '1st' : '2nd'} Picker]! Choose one type.`,
+        totalCount: (n) => `${n} matching Pokémon exist!`,
+        singleType: (t) => `[ ${t} ] Pure Single Type`,
+        dualType: (a, b) => `[ ${a} + ${b} ] Dual Type`,
+        specialBanner: (label) => `🚨 SPECIAL ROUND (2 PTS!): ${label}`,
+        normalBanner: 'Normal Round (No extra condition, 1 pt)',
+        answerPrompt: 'Type a matching Pokémon name in chat first! (EN/KO/JA accepted)',
+        lengthHint: (len) => `💡 Length hint: ${len} characters (one of the valid answers)`,
+        correctPokemon: 'Winning Pokémon',
+        replayCry: '🔊 Replay Cry',
+        winnerHeadline: (name, pts) => `🎉 ${name} got it right! (+${pts} pts)`,
+        timeoutHeadline: '⏰ Time up! Nobody guessed in time.',
+        cryTip: '💡 Click any Pokémon card below to hear its cry!',
+        gameOver: (name) => `🏆 Game Over! Champion: ${name || '-'}`,
+        restartGuide: 'Host can click [Start Game] to play again.',
+        chatTitle: '💬 Live Chat & Answer',
+        chatPlaceholder: 'Chat or type Pokémon name...',
+        btnSend: 'Send',
+        errors: {
+          room_not_found: 'Room code not found.',
+          room_full: 'This room is full (max 10 players).',
+          room_playing: 'Game is already in progress.'
+        },
+        sys: {
+          picking_start: e => `📢 [Round ${e.round}/${e.maxRounds}] 2 Type Pickers selected! (15s to choose)`,
+          invalid_combo: (e, t) => `⚠️ No Pokémon has [${t(e.typeA)} + ${t(e.typeB)}]! Re-picking...`,
+          player_joined: e => `👋 ${e.nickname} joined the room. (${e.count}/${e.max})`,
+          host_changed: e => `👑 ${e.nickname} is now the room host.`
+        },
+        specials: {
+          mega: '🔥 Mega Evolution / Primal Reversion ONLY!',
+          regional: '🌴 Regional Forms (Alola/Galar/Hisui/Paldea) ONLY!',
+          legendary: '⚡ Legendary / Mythical Pokémon ONLY!',
+          gen1_3: '📼 Gen 1–3 (Kanto, Johto, Hoenn) ONLY!',
+          gen4_6: '💿 Gen 4–6 (Sinnoh, Unova, Kalos) ONLY!',
+          gen7_9: '🚀 Gen 7–9 (Alola, Galar, Paldea) ONLY!'
+        },
+        types: {
+          normal:'Normal', fire:'Fire', water:'Water', grass:'Grass', electric:'Electric', ice:'Ice',
+          fighting:'Fighting', poison:'Poison', ground:'Ground', flying:'Flying', psychic:'Psychic', bug:'Bug',
+          rock:'Rock', ghost:'Ghost', dragon:'Dragon', dark:'Dark', steel:'Steel', fairy:'Fairy'
+        }
+      },
+      ja: {
+        brand: '⚡ ポケモンクイズアリーナ',
+        title: '⚡ ポケモンタイプ早押しクイズ',
+        subtitle: '全世代ポケモン リアルタイムマルチ対戦',
+        nickPlaceholder: 'ニックネームを入力 (最大12文字)',
+        nickAlert: 'ニックネームを入力してください！',
+        btnEnter: '入場する (サウンド有効化)',
+        createTitle: '🏠 ルームを作成',
+        labelRoomName: 'ルーム名',
+        roomPlaceholder: '誰でも歓迎！ポケモンマスター集合',
+        labelRounds: 'ラウンド数 (20%の確率でスペシャル条件発生)',
+        roundSuffix: 'ラウンド',
+        btnCreate: 'ルーム作成 (最大10人)',
+        joinCodeTitle: '🔑 ルームコードで参加',
+        codePlaceholder: '4桁コード (例: AB12)',
+        btnJoin: '参加',
+        roomListTitle: '🌐 公開ルーム一覧',
+        noRooms: '現在開いているルームはありません。',
+        trainers: '参加トレーナー',
+        pickerBadge: '指名者',
+        pts: '点',
+        btnStart: '🚀 ゲーム開始',
+        waitingHost: 'ホストがゲームを開始するのを待っています...',
+        pickingTitle: '🎲 ランダムな2人がタイプを選択中！',
+        pickingStatus: (a, b) => `選択状況: 1人目 [${a ? '完了' : '選択中...'}] / 2人目 [${b ? '完了' : '選択中...'}]`,
+        pickerGuide: (slot) => `あなたは [${slot === 'A' ? '1人目' : '2人目'}の指名者] です！タイプを1つ選んでください。`,
+        totalCount: (n) => `該当するポケモンは全 ${n}匹！`,
+        singleType: (t) => `[ ${t} ] 単タイプ`,
+        dualType: (a, b) => `[ ${a} + ${b} ] 複合タイプ`,
+        specialBanner: (label) => `🚨 スペシャルラウンド (2点！): ${label}`,
+        normalBanner: '通常ラウンド (追加条件なし・1点)',
+        answerPrompt: '右のチャット欄にポケモン名を一番早く入力してください！(日/韓/英 OK)',
+        lengthHint: (len) => `💡 文字数ヒント: ${len}文字 (正解候補の1匹)`,
+        correctPokemon: '正解ポケモン',
+        replayCry: '🔊 鳴き声をもう一度聞く',
+        winnerHeadline: (name, pts) => `🎉 ${name}さんが正解しました！ (+${pts}点)`,
+        timeoutHeadline: '⏰ タイムアップ！正解者なし。',
+        cryTip: '💡 ポケモンカードをクリックすると鳴き声が聞けます！',
+        gameOver: (name) => `🏆 ゲーム終了！優勝: ${name || '-'}`,
+        restartGuide: 'ホストが [ゲーム開始] を押すと新しいゲームが始まります。',
+        chatTitle: '💬 チャット ＆ 回答入力',
+        chatPlaceholder: 'チャットまたはポケモン名を入力...',
+        btnSend: '送信',
+        errors: {
+          room_not_found: '存在しないルームコードです。',
+          room_full: 'ルームが満員です (最大10人)。',
+          room_playing: 'すでにゲームが進行中です。'
+        },
+        sys: {
+          picking_start: e => `📢 [ラウンド ${e.round}/${e.maxRounds}] タイプ指名者2名が選ばれました！(15秒以内)`,
+          invalid_combo: (e, t) => `⚠️ [${t(e.typeA)} + ${t(e.typeB)}] のポケモンは存在しません！再抽選します。`,
+          player_joined: e => `👋 ${e.nickname}さんが参加しました。(${e.count}/${e.max})`,
+          host_changed: e => `👑 ホストが${e.nickname}さんに変更されました。`
+        },
+        specials: {
+          mega: '🔥 メガシンカ・ゲンシカイキのみ！',
+          regional: '🌴 リージョンフォーム(アローラ・ガラル・ヒスイ・パルデア)のみ！',
+          legendary: '⚡ 伝説・幻のポケモンのみ！',
+          gen1_3: '📼 第1〜3世代(カントー・ジョウト・ホウエン)のみ！',
+          gen4_6: '💿 第4〜6世代(シンオウ・イッシュ・カロス)のみ！',
+          gen7_9: '🚀 第7〜9世代(アローラ・ガラル・パルデア)のみ！'
+        },
+        types: {
+          normal:'ノーマル', fire:'ほのお', water:'みず', grass:'くさ', electric:'でんき', ice:'こおり',
+          fighting:'かくとう', poison:'どく', ground:'じめん', flying:'ひこう', psychic:'エスパー', bug:'むし',
+          rock:'いわ', ghost:'ゴースト', dragon:'ドラゴン', dark:'あく', steel:'はがね', fairy:'フェアリー'
+        }
+      }
+    };
+
+    let currentLang = localStorage.getItem('poke_quiz_lang') || 'ko';
     let myId = null;
     let currentRoomState = null;
+    let lastRoomList = [];
+
+    function t() { return I18N[currentLang] || I18N.ko; }
+    function tType(key) { return t().types[key] || key; }
+
+    function setLanguage(lang) {
+      if (!I18N[lang]) return;
+      currentLang = lang;
+      localStorage.setItem('poke_quiz_lang', lang);
+      document.getElementById('top-lang-select').value = lang;
+
+      ['ko', 'en', 'ja'].forEach(code => {
+        const btn = document.getElementById(`lang-btn-${code}`);
+        if (!btn) return;
+        btn.className = code === lang
+          ? 'py-2.5 rounded-xl font-bold text-sm border-2 border-yellow-400 bg-yellow-500/20 text-yellow-300 transition'
+          : 'py-2.5 rounded-xl font-bold text-sm border-2 border-slate-600 bg-slate-900 text-slate-300 hover:border-slate-400 transition';
+      });
+
+      const d = t();
+      document.getElementById('ui-brand').textContent = d.brand;
+      document.getElementById('ui-title').textContent = d.title;
+      document.getElementById('ui-subtitle').textContent = d.subtitle;
+      document.getElementById('input-nickname').placeholder = d.nickPlaceholder;
+      document.getElementById('ui-btn-enter').textContent = d.btnEnter;
+      document.getElementById('ui-create-title').textContent = d.createTitle;
+      document.getElementById('ui-label-roomname').textContent = d.labelRoomName;
+      document.getElementById('room-title').placeholder = d.roomPlaceholder;
+      document.getElementById('ui-label-rounds').textContent = d.labelRounds;
+      document.getElementById('ui-btn-create').textContent = d.btnCreate;
+      document.getElementById('ui-join-code-title').textContent = d.joinCodeTitle;
+      document.getElementById('join-code').placeholder = d.codePlaceholder;
+      document.getElementById('ui-btn-join').textContent = d.btnJoin;
+      document.getElementById('ui-roomlist-title').textContent = d.roomListTitle;
+      document.getElementById('ui-trainers').textContent = d.trainers;
+      document.getElementById('btn-start-game').textContent = d.btnStart;
+      document.getElementById('ui-cry-tip').textContent = d.cryTip;
+      document.getElementById('ui-chat-title').textContent = d.chatTitle;
+      document.getElementById('chat-input').placeholder = d.chatPlaceholder;
+      document.getElementById('ui-btn-send').textContent = d.btnSend;
+
+      const roundSelect = document.getElementById('room-rounds');
+      Array.from(roundSelect.options).forEach(opt => {
+        opt.textContent = `${opt.value} ${d.roundSuffix}`;
+      });
+
+      renderRoomList(lastRoomList);
+      if (currentRoomState) renderRoomState(currentRoomState);
+    }
 
     // ==========================================
-    // 🎵 사운드 엔진 (8비트 레트로 BGM + 효과음 + 포켓몬 공식 울음소리)
+    // 🎵 사운드 엔진 (8비트 BGM + 효과음 + 울음소리)
     // ==========================================
-    let audioCtx = null;
-    let bgmEnabled = false;
-    let sfxEnabled = true;
-    let masterVol = 0.5;
-    let bgmInterval = null;
-    let bgmStep = 0;
+    let audioCtx = null, bgmEnabled = false, sfxEnabled = true, masterVol = 0.5, bgmInterval = null, bgmStep = 0;
 
     function initAudio() {
-      if (!audioCtx) {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        audioCtx = new AudioContext();
-      }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
-      }
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
     }
-
-    function changeVolume(val) {
-      masterVol = parseFloat(val);
-    }
+    function changeVolume(val) { masterVol = parseFloat(val); }
 
     function playTone(freq, type, duration, delay = 0, volScale = 0.25) {
       if (!sfxEnabled && volScale !== 0.12) return;
       initAudio();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, audioCtx.currentTime + delay);
-
-      const v = Math.max(0.001, masterVol * volScale);
-      gain.gain.setValueAtTime(v, audioCtx.currentTime + delay);
+      gain.gain.setValueAtTime(Math.max(0.001, masterVol * volScale), audioCtx.currentTime + delay);
       gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + duration);
-
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start(audioCtx.currentTime + delay);
-      osc.stop(audioCtx.currentTime + delay + duration);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(audioCtx.currentTime + delay); osc.stop(audioCtx.currentTime + delay + duration);
     }
 
-    // 상황별 효과음 모음
     const SFX = {
       click: () => playTone(660, 'square', 0.07, 0, 0.2),
-      roundStart: () => {
-        playTone(440, 'square', 0.1, 0, 0.25);
-        playTone(554, 'square', 0.1, 0.1, 0.25);
-        playTone(659, 'square', 0.2, 0.2, 0.3);
-      },
-      specialAlert: () => {
-        // 스페셜 라운드 사이렌 효과음
-        [0, 0.2, 0.4].forEach(d => {
-          playTone(880, 'sawtooth', 0.09, d, 0.3);
-          playTone(587, 'sawtooth', 0.09, d + 0.1, 0.3);
-        });
-      },
+      roundStart: () => { playTone(440,'square',0.1,0,0.25); playTone(554,'square',0.1,0.1,0.25); playTone(659,'square',0.2,0.2,0.3); },
+      specialAlert: () => [0,0.2,0.4].forEach(d => { playTone(880,'sawtooth',0.09,d,0.3); playTone(587,'sawtooth',0.09,d+0.1,0.3); }),
       correct: () => {
-        // 포켓몬 레벨업 / 정답 팡파레
-        const notes = [523.25, 523.25, 523.25, 523.25, 415.30, 466.16, 523.25, 466.16, 523.25];
-        const times = [0, 0.11, 0.22, 0.33, 0.46, 0.60, 0.74, 0.86, 0.98];
-        const durs  = [0.09, 0.09, 0.09, 0.11, 0.12, 0.12, 0.10, 0.10, 0.40];
-        notes.forEach((n, i) => playTone(n, 'square', durs[i], times[i], 0.3));
+        const n=[523.25,523.25,523.25,523.25,415.3,466.16,523.25,466.16,523.25];
+        const tm=[0,0.11,0.22,0.33,0.46,0.6,0.74,0.86,0.98];
+        const dr=[0.09,0.09,0.09,0.11,0.12,0.12,0.1,0.1,0.4];
+        n.forEach((f,i) => playTone(f,'square',dr[i],tm[i],0.3));
       },
-      hint: () => {
-        playTone(784, 'sine', 0.1, 0, 0.25);
-        playTone(1046.5, 'sine', 0.2, 0.1, 0.25);
-      },
-      timeout: () => {
-        playTone(300, 'sawtooth', 0.18, 0, 0.25);
-        playTone(250, 'sawtooth', 0.18, 0.18, 0.25);
-        playTone(200, 'sawtooth', 0.35, 0.36, 0.25);
-      },
-      victory: () => {
-        const notes = [523.25, 659.25, 783.99, 1046.50, 783.99, 1046.50];
-        const times = [0, 0.15, 0.30, 0.45, 0.65, 0.80];
-        notes.forEach((n, i) => playTone(n, 'square', 0.2, times[i], 0.35));
-      }
+      hint: () => { playTone(784,'sine',0.1,0,0.25); playTone(1046.5,'sine',0.2,0.1,0.25); },
+      timeout: () => { playTone(300,'sawtooth',0.18,0,0.25); playTone(250,'sawtooth',0.18,0.18,0.25); playTone(200,'sawtooth',0.35,0.36,0.25); },
+      victory: () => [523.25,659.25,783.99,1046.5,783.99,1046.5].forEach((f,i) => playTone(f,'square',0.2,i*0.15,0.35))
     };
 
-    // 포켓몬 공식 울음소리 재생 함수 (PokeAPI Cries 연동)
-    function playPokemonCry(pokemonId) {
-      if (!sfxEnabled || !pokemonId) return;
-      const cryUrl = `https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${pokemonId}.ogg`;
-      const audio = new Audio(cryUrl);
-      audio.volume = Math.min(1, masterVol * 0.9);
-      audio.play().catch(() => {
-        // 구형 브라우저 또는 ogg 미지원 시 legacy 울음소리 폴백
-        const fallback = new Audio(`https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/legacy/${pokemonId}.ogg`);
-        fallback.volume = Math.min(1, masterVol * 0.9);
-        fallback.play().catch(() => {});
+    function playPokemonCry(pid) {
+      if (!sfxEnabled || !pid) return;
+      const a = new Audio(`https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${pid}.ogg`);
+      a.volume = Math.min(1, masterVol * 0.9);
+      a.play().catch(() => {
+        const fb = new Audio(`https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/legacy/${pid}.ogg`);
+        fb.volume = Math.min(1, masterVol * 0.9);
+        fb.play().catch(() => {});
       });
     }
 
-    // 스프라이트 이미지 URL에서 포켓몬 ID 추출 헬퍼
-    function extractIdFromImg(imgUrl) {
-      if (!imgUrl) return null;
-      const match = imgUrl.match(/\/(\d+)\.png$/);
-      return match ? match[1] : null;
-    }
-
-    // 8비트 포켓몬 배틀 스타일 배경음악 루프
-    const BGM_MELODY = [
-      330, 392, 440, 392, 523, 494, 440, 392,
-      349, 440, 523, 440, 587, 523, 494, 392,
-      330, 392, 440, 523, 659, 587, 523, 494,
-      440, 392, 349, 330, 294, 330, 392, 440
-    ];
-
+    const BGM_MELODY = [330,392,440,392,523,494,440,392,349,440,523,440,587,523,494,392,330,392,440,523,659,587,523,494,440,392,349,330,294,330,392,440];
     function toggleBGM() {
-      initAudio();
-      bgmEnabled = !bgmEnabled;
+      initAudio(); bgmEnabled = !bgmEnabled;
       const btn = document.getElementById('btn-bgm');
       if (bgmEnabled) {
         btn.textContent = '🎵 BGM: ON';
@@ -249,9 +458,9 @@
         bgmStep = 0;
         bgmInterval = setInterval(() => {
           if (!bgmEnabled) return;
-          const freq = BGM_MELODY[bgmStep % BGM_MELODY.length];
-          playTone(freq, 'triangle', 0.16, 0, 0.12);
-          if (bgmStep % 2 === 0) playTone(freq / 2, 'square', 0.12, 0, 0.06);
+          const f = BGM_MELODY[bgmStep % BGM_MELODY.length];
+          playTone(f, 'triangle', 0.16, 0, 0.12);
+          if (bgmStep % 2 === 0) playTone(f / 2, 'square', 0.12, 0, 0.06);
           bgmStep++;
         }, 190);
       } else {
@@ -260,33 +469,27 @@
         clearInterval(bgmInterval);
       }
     }
-
     function toggleSFX() {
-      initAudio();
-      sfxEnabled = !sfxEnabled;
+      initAudio(); sfxEnabled = !sfxEnabled;
       const btn = document.getElementById('btn-sfx');
-      if (sfxEnabled) {
-        btn.textContent = '🔊 효과음/울음소리: ON';
-        btn.className = 'bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-lg font-bold transition';
-        SFX.click();
-      } else {
-        btn.textContent = '🔇 효과음/울음소리: OFF';
-        btn.className = 'bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg font-bold transition';
-      }
+      btn.textContent = sfxEnabled ? '🔊 SFX: ON' : '🔇 SFX: OFF';
+      btn.className = sfxEnabled
+        ? 'bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-lg font-bold transition'
+        : 'bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-lg font-bold transition';
+      if (sfxEnabled) SFX.click();
     }
 
     // ==========================================
-    // 🌐 소켓 통신 및 게임 로직
+    // 🚀 소켓 이벤트 및 렌더링
     // ==========================================
     socket.on('connect', () => { myId = socket.id; });
-    socket.on('error_msg', msg => alert(msg));
+    socket.on('error_code', code => alert(t().errors[code] || code));
 
     function submitNickname() {
       initAudio();
       const name = document.getElementById('input-nickname').value.trim();
-      if (!name) return alert('닉네임을 입력해 주세요!');
+      if (!name) return alert(t().nickAlert);
       SFX.click();
-      // 입장 시 BGM 자동 시작을 원하면 아래 주석 해제 가능
       if (!bgmEnabled) toggleBGM();
       socket.emit('set_nickname', name);
     }
@@ -298,87 +501,84 @@
 
     function createRoom() {
       SFX.click();
-      const title = document.getElementById('room-title').value;
-      const maxRounds = document.getElementById('room-rounds').value;
-      socket.emit('create_room', { title, maxRounds });
+      socket.emit('create_room', {
+        title: document.getElementById('room-title').value,
+        maxRounds: document.getElementById('room-rounds').value
+      });
     }
 
     function joinByCode(code) {
       SFX.click();
-      const target = code || document.getElementById('join-code').value;
-      socket.emit('join_room', target);
+      socket.emit('join_room', code || document.getElementById('join-code').value);
     }
 
-    socket.on('room_list', (list) => {
+    function renderRoomList(list) {
+      lastRoomList = list;
       const container = document.getElementById('room-list-container');
-      if (list.length === 0) {
-        container.innerHTML = `<p class="text-slate-500 text-sm">현재 생성된 방이 없습니다.</p>`;
+      const d = t();
+      if (!list.length) {
+        container.innerHTML = `<p class="text-slate-500 text-sm">${d.noRooms}</p>`;
         return;
       }
       container.innerHTML = list.map(r => `
         <div class="flex justify-between items-center bg-slate-900 p-3 rounded-lg border border-slate-700">
           <div>
             <div class="font-bold text-sm">${r.title} <span class="text-xs text-yellow-400 font-mono">[${r.code}]</span></div>
-            <div class="text-xs text-slate-400">${r.maxRounds}라운드 | ${r.playerCount}/${r.maxPlayers}명</div>
+            <div class="text-xs text-slate-400">${r.maxRounds} ${d.roundSuffix} | ${r.playerCount}/${r.maxPlayers}</div>
           </div>
-          <button onclick="joinByCode('${r.code}')" class="bg-blue-600 hover:bg-blue-500 text-xs px-3 py-1.5 rounded font-bold">
-            참가
-          </button>
+          <button onclick="joinByCode('${r.code}')" class="bg-blue-600 hover:bg-blue-500 text-xs px-3 py-1.5 rounded font-bold">${d.btnJoin}</button>
         </div>
       `).join('');
-    });
+    }
+    socket.on('room_list', renderRoomList);
 
-    socket.on('room_update', (room) => {
+    function renderRoomState(room) {
       currentRoomState = room;
+      const d = t();
       document.getElementById('screen-lobby').classList.add('hidden');
       document.getElementById('screen-game').classList.remove('hidden');
 
       document.getElementById('badge-room-code').textContent = `CODE: ${room.code}`;
       document.getElementById('badge-round').textContent = room.state === 'WAITING'
-        ? `총 ${room.maxRounds}라운드`
+        ? `${room.maxRounds} ${d.roundSuffix}`
         : `ROUND ${room.currentRound} / ${room.maxRounds}`;
       document.getElementById('player-count').textContent = room.players.length;
 
-      // 참가자 렌더링
-      const pList = document.getElementById('player-list');
-      pList.innerHTML = room.players.map(p => {
-        const isPickerA = room.pickers[0] === p.id;
-        const isPickerB = room.pickers[1] === p.id;
-        const badge = (isPickerA || isPickerB) ? `<span class="text-xs bg-pink-600 px-1.5 py-0.5 rounded ml-1">지목자</span>` : '';
+      document.getElementById('player-list').innerHTML = room.players.map(p => {
+        const isPicker = room.pickers[0] === p.id || room.pickers[1] === p.id;
+        const badge = isPicker ? `<span class="text-xs bg-pink-600 px-1.5 py-0.5 rounded ml-1">${d.pickerBadge}</span>` : '';
         return `
           <div class="flex justify-between items-center bg-slate-900 px-3 py-2 rounded-lg">
             <span class="text-sm font-medium">${p.id === room.hostId ? '👑 ' : ''}${p.nickname}${badge}</span>
-            <span class="text-yellow-400 font-bold text-sm">${p.score}점</span>
+            <span class="text-yellow-400 font-bold text-sm">${p.score}${d.pts}</span>
           </div>
         `;
       }).join('');
 
-      // 방장 시작 버튼
       const startBtn = document.getElementById('btn-start-game');
-      if (room.hostId === myId && (room.state === 'WAITING' || room.state === 'FINISHED')) {
-        startBtn.classList.remove('hidden');
-      } else {
-        startBtn.classList.add('hidden');
-      }
+      if (room.hostId === myId && (room.state === 'WAITING' || room.state === 'FINISHED')) startBtn.classList.remove('hidden');
+      else startBtn.classList.add('hidden');
 
-      // 지목 페이즈 UI
       const pickerBox = document.getElementById('type-picker-box');
-      if (room.state === 'PICKING') {
+      if (room.state === 'WAITING') {
+        document.getElementById('arena-status').innerHTML = `<p class="text-lg text-slate-300">${d.waitingHost}</p>`;
+        pickerBox.classList.add('hidden');
+      } else if (room.state === 'PICKING') {
         document.getElementById('round-result-box').classList.add('hidden');
         const mySlot = room.pickers[0] === myId && !room.selectedTypes.A ? 'A'
                      : room.pickers[1] === myId && !room.selectedTypes.B ? 'B' : null;
 
         document.getElementById('arena-status').innerHTML = `
-          <h2 class="text-2xl font-bold text-yellow-400 mb-2">🎲 랜덤 지목자 2명이 타입을 고르는 중!</h2>
-          <p class="text-slate-300 text-sm">선택 현황: 첫 번째 [${room.selectedTypes.A ? '선택 완료' : '고르는 중...'}] / 두 번째 [${room.selectedTypes.B ? '선택 완료' : '고르는 중...'}]</p>
+          <h2 class="text-2xl font-bold text-yellow-400 mb-2">${d.pickingTitle}</h2>
+          <p class="text-slate-300 text-sm">${d.pickingStatus(room.selectedTypes.A, room.selectedTypes.B)}</p>
         `;
 
         if (mySlot) {
           pickerBox.classList.remove('hidden');
-          document.getElementById('picker-guide').textContent = `당신은 [${mySlot === 'A' ? '첫 번째' : '두 번째'} 지목자]입니다! 타입 하나를 선택하세요.`;
-          document.getElementById('type-buttons').innerHTML = TYPES.map(t => `
-            <button onclick="pickType('${mySlot}', '${t}')" class="bg-slate-700 hover:bg-yellow-500 hover:text-slate-900 font-bold py-2 rounded text-sm transition">
-              ${t}
+          document.getElementById('picker-guide').textContent = d.pickerGuide(mySlot);
+          document.getElementById('type-buttons').innerHTML = TYPE_KEYS.map(key => `
+            <button onclick="pickType('${mySlot}', '${key}')" class="bg-slate-700 hover:bg-yellow-500 hover:text-slate-900 font-bold py-2 rounded text-sm transition">
+              ${tType(key)}
             </button>
           `).join('');
         } else {
@@ -387,54 +587,47 @@
       } else {
         pickerBox.classList.add('hidden');
       }
-    });
-
-    function startGame() {
-      SFX.click();
-      socket.emit('start_game');
     }
+    socket.on('room_update', renderRoomState);
 
-    function pickType(slot, type) {
-      SFX.click();
-      socket.emit('pick_type', { slot, type });
-    }
+    function startGame() { SFX.click(); socket.emit('start_game'); }
+    function pickType(slot, type) { SFX.click(); socket.emit('pick_type', { slot, type }); }
 
-    socket.on('quiz_start', ({ typeA, typeB, isSingle, specialLabel, totalCount }) => {
+    socket.on('quiz_start', ({ typeA, typeB, isSingle, specialId, totalCount }) => {
+      const d = t();
       document.getElementById('round-result-box').classList.add('hidden');
-      if (specialLabel) {
-        SFX.specialAlert();
-      } else {
-        SFX.roundStart();
-      }
+      if (specialId) SFX.specialAlert(); else SFX.roundStart();
 
-      const typeHeadline = isSingle ? `[ ${typeA} ] 단일 타입` : `[ ${typeA} + ${typeB} ] 복합 타입`;
-      const specialBanner = specialLabel
+      const typeHeadline = isSingle ? d.singleType(tType(typeA)) : d.dualType(tType(typeA), tType(typeB));
+      const specialBanner = specialId
         ? `<div class="mt-3 bg-gradient-to-r from-pink-600 to-purple-600 px-4 py-2 rounded-xl font-bold text-white animate-pulse">
-             🚨 돌발 스페셜 라운드 (2점!): ${specialLabel}
+             ${d.specialBanner(d.specials[specialId])}
            </div>`
-        : `<div class="mt-2 text-xs text-slate-400">일반 라운드 (추가 조건 없음, 1점)</div>`;
+        : `<div class="mt-2 text-xs text-slate-400">${d.normalBanner}</div>`;
 
       document.getElementById('arena-status').innerHTML = `
-        <div class="text-xs text-emerald-400 font-bold mb-1">해당하는 포켓몬 총 ${totalCount}마리 존재!</div>
+        <div class="text-xs text-emerald-400 font-bold mb-1">${d.totalCount(totalCount)}</div>
         <h2 class="text-3xl font-extrabold text-white">${typeHeadline}</h2>
         ${specialBanner}
-        <p class="mt-4 text-sm text-yellow-300">우측 채팅창에 정답 포켓몬 이름을 가장 먼저 입력하세요!</p>
+        <p class="mt-4 text-sm text-yellow-300">${d.answerPrompt}</p>
         <div id="hint-area" class="mt-3 flex flex-col items-center"></div>
       `;
       document.getElementById('chat-input').focus();
     });
 
-    socket.on('quiz_hint', ({ lengthHint, silhouetteImg }) => {
+    socket.on('quiz_hint', ({ names, silhouetteImg }) => {
       SFX.hint();
       const hintArea = document.getElementById('hint-area');
       if (!hintArea) return;
+      const localName = names[currentLang] || names.ko;
       hintArea.innerHTML = `
-        <p class="text-xs text-amber-300 mb-1">💡 ${lengthHint}</p>
-        <img src="${silhouetteImg}" class="w-20 h-20 brightness-0 invert opacity-80" title="실루엣 힌트" />
+        <p class="text-xs text-amber-300 mb-1">${t().lengthHint(localName.length)}</p>
+        <img src="${silhouetteImg}" class="w-20 h-20 brightness-0 invert opacity-80" />
       `;
     });
 
-    socket.on('round_result', ({ winnerName, pointsEarned, matchedPokemon, allAnswers, totalAnswerCount }) => {
+    socket.on('round_result', ({ winnerName, pointsEarned, matchedPokemon, allAnswers }) => {
+      const d = t();
       const box = document.getElementById('round-result-box');
       const showcase = document.getElementById('winner-showcase');
       box.classList.remove('hidden');
@@ -442,35 +635,35 @@
       const headline = document.getElementById('result-headline');
       if (winnerName && matchedPokemon) {
         SFX.correct();
-        // 팡파레 직후 정답 포켓몬 공식 울음소리 출력!
         setTimeout(() => playPokemonCry(matchedPokemon.id), 350);
+        const pName = matchedPokemon.names[currentLang] || matchedPokemon.names.ko;
 
         showcase.classList.remove('hidden');
         showcase.innerHTML = `
           <div class="flex items-center gap-4">
-            <img src="${matchedPokemon.img}" class="w-20 h-20 animate-bounce cursor-pointer" onclick="playPokemonCry(${matchedPokemon.id})" title="클릭하여 울음소리 다시 듣기" />
+            <img src="${matchedPokemon.img}" class="w-20 h-20 animate-bounce cursor-pointer" onclick="playPokemonCry(${matchedPokemon.id})" />
             <div class="text-left">
-              <div class="text-xs text-emerald-400 font-bold">정답 포켓몬</div>
-              <div class="text-xl font-extrabold text-white">${matchedPokemon.name_ko}</div>
+              <div class="text-xs text-emerald-400 font-bold">${d.correctPokemon}</div>
+              <div class="text-xl font-extrabold text-white">${pName}</div>
               <button onclick="playPokemonCry(${matchedPokemon.id})" class="mt-1 text-xs bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded text-yellow-300 font-bold">
-                🔊 울음소리 다시 듣기
+                ${d.replayCry}
               </button>
             </div>
           </div>
         `;
-        headline.textContent = `🎉 ${winnerName}님이 정답을 맞혔습니다! (+${pointsEarned}점)`;
+        headline.textContent = d.winnerHeadline(winnerName, pointsEarned);
       } else {
         SFX.timeout();
         showcase.classList.add('hidden');
-        headline.textContent = `⏰ 시간 초과! 아무도 맞히지 못했습니다.`;
+        headline.textContent = d.timeoutHeadline;
       }
 
       document.getElementById('result-pokemon-grid').innerHTML = allAnswers.map(p => {
-        const pid = extractIdFromImg(p.img);
+        const pName = p.names[currentLang] || p.names.ko;
         return `
-          <div onclick="playPokemonCry('${pid}')" class="bg-slate-800 hover:bg-slate-700 cursor-pointer p-1.5 rounded text-center border border-slate-700 transition" title="클릭하면 울음소리 재생">
+          <div onclick="playPokemonCry(${p.id})" class="bg-slate-800 hover:bg-slate-700 cursor-pointer p-1.5 rounded text-center border border-slate-700 transition">
             <img src="${p.img}" class="w-12 h-12 mx-auto" />
-            <div class="text-[11px] truncate">${p.name}</div>
+            <div class="text-[11px] truncate">${pName}</div>
           </div>
         `;
       }).join('');
@@ -478,10 +671,11 @@
 
     socket.on('game_over', ({ rankings }) => {
       SFX.victory();
+      const d = t();
       const top = rankings[0];
       document.getElementById('arena-status').innerHTML = `
-        <h2 class="text-3xl font-extrabold text-yellow-400 mb-2">🏆 게임 종료! 최종 우승: ${top ? top.nickname : '-'}</h2>
-        <p class="text-slate-300 text-sm">방장이 [게임 시작하기]를 누르면 새 게임을 시작합니다.</p>
+        <h2 class="text-3xl font-extrabold text-yellow-400 mb-2">${d.gameOver(top ? top.nickname : null)}</h2>
+        <p class="text-slate-300 text-sm">${d.restartGuide}</p>
       `;
     });
 
@@ -499,11 +693,16 @@
       log.scrollTop = log.scrollHeight;
     });
 
-    socket.on('system_msg', (msg) => {
+    socket.on('system_event', (ev) => {
+      const fn = t().sys[ev.type];
+      if (!fn) return;
       const log = document.getElementById('chat-log');
-      log.innerHTML += `<div class="text-yellow-400 text-xs font-semibold">${msg}</div>`;
+      log.innerHTML += `<div class="text-yellow-400 text-xs font-semibold">${fn(ev, tType)}</div>`;
       log.scrollTop = log.scrollHeight;
     });
+
+    // 초기 언어 적용
+    setLanguage(currentLang);
   </script>
 </body>
 </html>
